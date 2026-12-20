@@ -1,0 +1,6 @@
+{
+  "name": "Apex Aim Lab MVP",
+  "description": "超軽量・低遅延・起動即練習に特化した Apex Legends 専用 3D エイム練習 Web アプリ（cl_fovScale / MDV 0% ADS / 0.022 yaw 完全準拠）",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
