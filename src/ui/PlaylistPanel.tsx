@@ -68,6 +68,8 @@ export function PlaylistPanel({
   const [edMirrorBias, setEdMirrorBias] = useState(-0.4);
   const [edWeaponId, setEdWeaponId] = useState(PRESET_WEAPONS[2].id);
   const [edBotCount, setEdBotCount] = useState(1);
+  const [edMinDist, setEdMinDist] = useState(3.0);
+  const [edMaxDist, setEdMaxDist] = useState(6.0);
   const [edDurationSec, setEdDurationSec] = useState(60);
   const [edAllowMove, setEdAllowMove] = useState(true);
   const [editorMessage, setEditorMessage] = useState<string | null>(null);
@@ -158,13 +160,15 @@ export function PlaylistPanel({
     };
 
     const wpn = PRESET_WEAPONS.find((w) => w.id === edWeaponId) ?? PRESET_WEAPONS[0];
+    const safeMinDist = Math.max(2, Math.min(edMinDist, edMaxDist));
+    const safeMaxDist = Math.max(safeMinDist + 0.5, Math.max(edMinDist, edMaxDist));
     const scenarioProfile: ScenarioProfile = {
       id: `sc_custom_${stamp}`,
       name: cleanName,
       englishName: 'Custom',
       category: edCategory,
-      description: `カスタム設定（${hb.label} · HP ${charProfile.maxHp} · ${edBotCount}体 · 速度 ${dodgeProfile.speedMin.toFixed(1)}〜${dodgeProfile.speedMax.toFixed(1)}）`,
-      tag: `${wpn.name.split(' ')[0]} · HP ${charProfile.maxHp} · ${edBotCount}体`,
+      description: `カスタム設定（${hb.label} · 距離 ${safeMinDist.toFixed(1)}〜${safeMaxDist.toFixed(1)}m · HP ${charProfile.maxHp} · ${edBotCount}体）`,
+      tag: `${safeMinDist.toFixed(1)}〜${safeMaxDist.toFixed(1)}m · ${wpn.name.split(' ')[0]} · HP ${charProfile.maxHp}`,
       durationSec: Math.max(15, Math.min(300, Math.round(edDurationSec))),
       allowPlayerMove: edAllowMove,
       playerMoveSpeed: edAllowMove ? 5.6 : 0,
@@ -174,9 +178,9 @@ export function PlaylistPanel({
         dodgeId: dodgeProfile.id,
         count: Math.max(1, Math.min(8, Math.round(edBotCount))),
         spawnBounds: {
-          minDistance: edCategory === 'reactive' ? 8 : 12,
-          maxDistance: edCategory === 'reactive' ? 13 : 21,
-          lateralBound: 7.5,
+          minDistance: safeMinDist,
+          maxDistance: safeMaxDist,
+          lateralBound: safeMaxDist <= 6.5 ? 3.8 : 7.5,
           minHeight: edHitbox === 'sphere' ? 0.25 : 0,
           maxHeight: edHitbox === 'sphere' ? 2.4 : 0,
         },
@@ -277,9 +281,9 @@ export function PlaylistPanel({
       aria-modal="true"
       aria-label="プレイリスト・カスタム"
     >
-      <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-lg border border-white/12 bg-[#12161d] text-slate-100 shadow-2xl">
+      <div className="surface-luxe flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-lg text-slate-100">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-white/10 px-5 py-3.5">
+        <div className="flex items-center justify-between border-b border-[#e2d5be]/12 px-5 py-3.5">
           <div>
             <h2 className="font-display text-2xl font-bold tracking-wide text-white">
               プレイリスト・カスタム・共有
@@ -583,6 +587,38 @@ export function PlaylistPanel({
                     step={0.1}
                     value={edMirrorBias}
                     onChange={(e) => setEdMirrorBias(Number(e.target.value))}
+                    className="w-full"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-slate-400">最小距離 ({edMinDist.toFixed(1)}m)</span>
+                  <input
+                    type="range"
+                    min={2}
+                    max={25}
+                    step={0.5}
+                    value={edMinDist}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      setEdMinDist(v);
+                      if (v > edMaxDist - 0.5) setEdMaxDist(Math.min(35, v + 0.5));
+                    }}
+                    className="w-full"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-slate-400">最大距離 ({edMaxDist.toFixed(1)}m)</span>
+                  <input
+                    type="range"
+                    min={2.5}
+                    max={35}
+                    step={0.5}
+                    value={edMaxDist}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      setEdMaxDist(v);
+                      if (v < edMinDist + 0.5) setEdMinDist(Math.max(2, v - 0.5));
+                    }}
                     className="w-full"
                   />
                 </label>

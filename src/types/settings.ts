@@ -1,9 +1,45 @@
-import type { CombatOverrideSettings } from './profiles';
+import type { BotSpawnBounds, CombatOverrideSettings } from './profiles';
 import type { AlcParams, AlcPresetId } from '../math/alcController';
 
 export type FovInputMode = 'menu' | 'scale';
 
 export type ScopeId = '1x' | 'ar_iron' | '2x' | '3x' | '4x' | '6x' | '8x' | '10x';
+
+export type TrainerDistancePreset = 'scenario' | 'cqc' | 'close' | 'mid' | 'long' | 'extreme';
+
+export interface TrainerDistancePresetDef {
+  id: TrainerDistancePreset;
+  shortLabel: string;
+  rangeLabel: string;
+  minDistance: number;
+  maxDistance: number;
+  lateralBound: number;
+}
+
+export const TRAINER_DISTANCE_PRESETS: readonly TrainerDistancePresetDef[] = [
+  { id: 'scenario', shortLabel: '標準', rangeLabel: '種目標準', minDistance: 0, maxDistance: 0, lateralBound: 0 },
+  { id: 'cqc', shortLabel: '至近', rangeLabel: '3.5–7m', minDistance: 3.5, maxDistance: 7.0, lateralBound: 3.8 },
+  { id: 'close', shortLabel: '近', rangeLabel: '8–14m', minDistance: 8.0, maxDistance: 14.0, lateralBound: 5.8 },
+  { id: 'mid', shortLabel: '中', rangeLabel: '18–26m', minDistance: 18.0, maxDistance: 26.0, lateralBound: 8.5 },
+  { id: 'long', shortLabel: '遠', rangeLabel: '32–46m', minDistance: 32.0, maxDistance: 46.0, lateralBound: 12.0 },
+  { id: 'extreme', shortLabel: '超遠', rangeLabel: '48–60m', minDistance: 48.0, maxDistance: 60.0, lateralBound: 14.5 },
+];
+
+export function resolveTrainerSpawnBounds(
+  base: BotSpawnBounds,
+  preset: TrainerDistancePreset,
+): BotSpawnBounds {
+  if (preset === 'scenario') return base;
+  const def = TRAINER_DISTANCE_PRESETS.find((p) => p.id === preset);
+  if (!def) return base;
+  return {
+    minDistance: def.minDistance,
+    maxDistance: def.maxDistance,
+    lateralBound: def.lateralBound,
+    minHeight: base.minHeight,
+    maxHeight: base.maxHeight,
+  };
+}
 
 export type AdsBehavior = 'hold' | 'toggle';
 
@@ -147,12 +183,15 @@ export interface AppSettings {
   menuFov: number;
   clFovScale: number;
   activeScope: ScopeId;
+  /** Optional per-weapon scope overrides for Aim Trainer weapons */
+  weaponScopes: Record<string, ScopeId>;
   adsBehavior: AdsBehavior;
   adsZoomTransition: AdsZoomTransition;
 
   // Session
   durationSec: DurationOption;
   countdownSec: CountdownOption;
+  trainerDistancePreset: TrainerDistancePreset;
   playlistAutoAdvance: boolean;
   autoExportCsv: boolean;
 
@@ -168,6 +207,7 @@ export interface AppSettings {
 export const SETTINGS_STORAGE_KEY = 'apex_aim_lab_mvp_settings_v1';
 export const SETTINGS_TUNING_FLAG_KEY = 'apex_aim_lab_tuning_v2';
 export const SETTINGS_RS_REVERT_FLAG_KEY = 'apex_aim_lab_rs_revert_v3';
+export const SETTINGS_AUDIO_FIX_FLAG_KEY = 'apex_aim_lab_audio_v4';
 export const LAST_SCENARIO_STORAGE_KEY = 'apex_aim_lab_mvp_last_scenario_v1';
 
 export const DEFAULT_PAD_ALC: PadAlcSettings = {
@@ -260,11 +300,13 @@ export const DEFAULT_SETTINGS: AppSettings = {
   menuFov: 104,
   clFovScale: 1.4675,
   activeScope: '1x',
+  weaponScopes: {},
   adsBehavior: 'hold',
   adsZoomTransition: 'instant',
 
   durationSec: 60,
   countdownSec: 0,
+  trainerDistancePreset: 'scenario',
   playlistAutoAdvance: false,
   autoExportCsv: false,
 
@@ -299,11 +341,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   },
 
   audio: {
-    masterVolume: 0.45,
+    masterVolume: 0.65,
     hitSoundEnabled: true,
     headshotSoundEnabled: true,
     killSoundEnabled: true,
-    shootSoundEnabled: false,
+    shootSoundEnabled: true,
     useCustomHitSound: false,
     useCustomHeadshotSound: false,
   },
@@ -342,6 +384,14 @@ function sanitizeEnum<T extends string>(v: unknown, allowed: readonly T[], fallb
 }
 
 const VALID_SCOPES: readonly ScopeId[] = ['1x', 'ar_iron', '2x', '3x', '4x', '6x', '8x', '10x'];
+const VALID_DISTANCE_PRESETS: readonly TrainerDistancePreset[] = [
+  'scenario',
+  'cqc',
+  'close',
+  'mid',
+  'long',
+  'extreme',
+];
 const VALID_SHAPES: readonly CrosshairShape[] = ['cross', 'dot', 'circle', 'cross_dot'];
 const VALID_INPUT_MODES: readonly InputDeviceMode[] = ['auto', 'mouse', 'pad'];
 const VALID_ALC_PRESETS: readonly AlcPresetId[] = [
@@ -395,6 +445,17 @@ export function sanitizeSettings(raw: unknown): AppSettings {
     menuFov: sanitizeNumber(raw.menuFov, base.menuFov, 70, 110),
     clFovScale: sanitizeNumber(raw.clFovScale, base.clFovScale, 0.7, 2.0),
     activeScope: sanitizeEnum(raw.activeScope, VALID_SCOPES, base.activeScope),
+    weaponScopes: (() => {
+      const out: Record<string, ScopeId> = {};
+      if (isPlainObject(raw.weaponScopes)) {
+        for (const [k, v] of Object.entries(raw.weaponScopes)) {
+          if (typeof v === 'string' && (VALID_SCOPES as readonly string[]).includes(v)) {
+            out[k] = v as ScopeId;
+          }
+        }
+      }
+      return out;
+    })(),
     adsBehavior: sanitizeEnum(raw.adsBehavior, ['hold', 'toggle'] as const, base.adsBehavior),
     adsZoomTransition: sanitizeEnum(
       raw.adsZoomTransition,
@@ -404,6 +465,11 @@ export function sanitizeSettings(raw: unknown): AppSettings {
 
     durationSec: raw.durationSec === 30 ? 30 : 60,
     countdownSec: raw.countdownSec === 3 ? 3 : 0,
+    trainerDistancePreset: sanitizeEnum(
+      raw.trainerDistancePreset,
+      VALID_DISTANCE_PRESETS,
+      base.trainerDistancePreset,
+    ),
     playlistAutoAdvance: sanitizeBool(raw.playlistAutoAdvance, base.playlistAutoAdvance),
     autoExportCsv: sanitizeBool(raw.autoExportCsv, base.autoExportCsv),
 
@@ -637,6 +703,7 @@ export function loadSettings(): AppSettings {
     if (!raw) {
       localStorage.setItem(SETTINGS_TUNING_FLAG_KEY, '1');
       localStorage.setItem(SETTINGS_RS_REVERT_FLAG_KEY, '1');
+      localStorage.setItem(SETTINGS_AUDIO_FIX_FLAG_KEY, '1');
       return structuredClone(DEFAULT_SETTINGS);
     }
     const parsed: unknown = JSON.parse(raw);
@@ -668,6 +735,19 @@ export function loadSettings(): AppSettings {
         changed = true;
       }
       localStorage.setItem(SETTINGS_RS_REVERT_FLAG_KEY, '1');
+    }
+
+    // One-time audio upgrade: enable weapon gunfire sounds & clearer default volume
+    if (!localStorage.getItem(SETTINGS_AUDIO_FIX_FLAG_KEY)) {
+      if (!settings.audio.shootSoundEnabled) {
+        settings.audio.shootSoundEnabled = true;
+        changed = true;
+      }
+      if (Math.abs(settings.audio.masterVolume - 0.45) < 1e-6) {
+        settings.audio.masterVolume = DEFAULT_SETTINGS.audio.masterVolume;
+        changed = true;
+      }
+      localStorage.setItem(SETTINGS_AUDIO_FIX_FLAG_KEY, '1');
     }
 
     if (changed) {

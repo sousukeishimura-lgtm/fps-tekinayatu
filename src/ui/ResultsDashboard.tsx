@@ -487,7 +487,7 @@ export function ResultsDashboard({
       aria-modal="true"
       aria-label={isHistoryOnly ? '履歴・診断分析' : '詳細リザルト'}
     >
-      <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-lg border border-white/12 bg-[#12161d] text-slate-100 shadow-2xl">
+      <div className="surface-luxe flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-lg text-slate-100">
         {/* Scrollable Content */}
         <div className="modal-scroll flex-1 overflow-y-auto p-5">
           {/* Playlist Completion Summary Banner */}

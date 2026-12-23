@@ -128,10 +128,10 @@ export class TargetEntity {
   private readonly bounds: BotSpawnBounds;
   private readonly totalCount: number;
 
-  private readonly bodyMat: THREE.MeshBasicMaterial;
-  private readonly legsMat: THREE.MeshBasicMaterial;
-  private readonly headMat: THREE.MeshBasicMaterial;
-  private readonly seamMat: THREE.MeshBasicMaterial;
+  private readonly bodyMat: THREE.MeshStandardMaterial;
+  private readonly legsMat: THREE.MeshStandardMaterial;
+  private readonly headMat: THREE.MeshStandardMaterial;
+  private readonly seamMat: THREE.MeshStandardMaterial;
   private readonly shadowMat: THREE.MeshBasicMaterial;
   private readonly hpBarGroup: THREE.Group;
   private readonly hpFillMesh: THREE.Mesh;
@@ -172,6 +172,7 @@ export class TargetEntity {
   private baseZ = -18;
   private flashTimer = 0;
   private hpBarStandingY = 2.0;
+  private lastDuelBarColorHex = '';
   private readonly onDirectionChange?: (newDirSign: number) => void;
 
   constructor(opts: {
@@ -204,10 +205,36 @@ export class TargetEntity {
     this.baseHeadColor = new THREE.Color(opts.headColorHex);
     this.baseLegsColor = this.baseBodyColor.clone().multiplyScalar(0.72);
 
-    this.bodyMat = new THREE.MeshBasicMaterial({ color: this.baseBodyColor.clone() });
-    this.legsMat = new THREE.MeshBasicMaterial({ color: this.baseLegsColor.clone() });
-    this.headMat = new THREE.MeshBasicMaterial({ color: this.baseHeadColor.clone() });
-    this.seamMat = new THREE.MeshBasicMaterial({ color: 0x0f131a });
+    this.bodyMat = new THREE.MeshStandardMaterial({
+      color: this.baseBodyColor.clone(),
+      emissive: this.baseBodyColor.clone(),
+      emissiveIntensity: 0.34,
+      roughness: 0.44,
+      metalness: 0.18,
+      envMapIntensity: 0.55,
+    });
+    this.legsMat = new THREE.MeshStandardMaterial({
+      color: this.baseLegsColor.clone(),
+      emissive: this.baseLegsColor.clone(),
+      emissiveIntensity: 0.28,
+      roughness: 0.52,
+      metalness: 0.16,
+      envMapIntensity: 0.45,
+    });
+    this.headMat = new THREE.MeshStandardMaterial({
+      color: this.baseHeadColor.clone(),
+      emissive: this.baseHeadColor.clone(),
+      emissiveIntensity: 0.38,
+      roughness: 0.36,
+      metalness: 0.24,
+      envMapIntensity: 0.65,
+    });
+    this.seamMat = new THREE.MeshStandardMaterial({
+      color: 0x141923,
+      roughness: 0.22,
+      metalness: 0.78,
+      envMapIntensity: 0.85,
+    });
     this.mats.push(this.bodyMat, this.legsMat, this.headMat, this.seamMat);
 
     const d = this.dimensions;
@@ -403,8 +430,11 @@ export class TargetEntity {
     this.baseLegsColor.copy(this.baseBodyColor).multiplyScalar(0.72);
     if (this.flashTimer <= 0) {
       this.bodyMat.color.copy(this.baseBodyColor);
+      this.bodyMat.emissive.copy(this.baseBodyColor);
       this.headMat.color.copy(this.baseHeadColor);
+      this.headMat.emissive.copy(this.baseHeadColor);
       this.legsMat.color.copy(this.baseLegsColor);
+      this.legsMat.emissive.copy(this.baseLegsColor);
     }
     this.hpBarGroup.visible = showHpBar;
   }
@@ -413,10 +443,13 @@ export class TargetEntity {
     this.flashTimer = 0.06;
     if (part === 'head') {
       this.headMat.color.copy(_flashHeadColor);
+      this.headMat.emissive.copy(_flashHeadColor);
     } else if (part === 'legs') {
       this.legsMat.color.copy(_flashLegsColor);
+      this.legsMat.emissive.copy(_flashLegsColor);
     } else {
       this.bodyMat.color.copy(_flashBodyColor);
+      this.bodyMat.emissive.copy(_flashBodyColor);
     }
   }
 
@@ -431,8 +464,11 @@ export class TargetEntity {
     this.crouchTimer = 0;
     this.flashTimer = 0;
     this.bodyMat.color.copy(this.baseBodyColor);
+    this.bodyMat.emissive.copy(this.baseBodyColor);
     this.headMat.color.copy(this.baseHeadColor);
+    this.headMat.emissive.copy(this.baseHeadColor);
     this.legsMat.color.copy(this.baseLegsColor);
+    this.legsMat.emissive.copy(this.baseLegsColor);
     this.hpFillMesh.scale.x = 1;
 
     const dist =
@@ -638,8 +674,11 @@ export class TargetEntity {
       if (this.flashTimer <= 0) {
         this.flashTimer = 0;
         this.bodyMat.color.copy(this.baseBodyColor);
+        this.bodyMat.emissive.copy(this.baseBodyColor);
         this.headMat.color.copy(this.baseHeadColor);
+        this.headMat.emissive.copy(this.baseHeadColor);
         this.legsMat.color.copy(this.baseLegsColor);
+        this.legsMat.emissive.copy(this.baseLegsColor);
       }
     }
   }
@@ -680,7 +719,60 @@ export class TargetEntity {
     }
   }
 
-  public syncTransform(camX: number, camZ: number): void {
+  /**
+   * Drives TargetEntity directly from DuelDirector (exact XZ, crouch hitbox, and Evo Shield/HP bar).
+   */
+  public applyExternalDuelPose(
+    x: number,
+    y: number,
+    z: number,
+    crouching: boolean,
+    dt: number,
+    shieldRatio: number,
+    hpRatio: number,
+    shieldColorHex: string,
+  ): void {
+    this.prevX = this.x;
+    this.prevY = this.y;
+    this.prevZ = this.z;
+    this.x = x;
+    this.y = y;
+    this.z = z;
+    this.isCrouching = crouching;
+
+    const targetCrouch = crouching ? 1 : 0;
+    const k = 1 - Math.exp(-24 * Math.max(0.001, dt));
+    this.crouchBlend += (targetCrouch - this.crouchBlend) * k;
+    if (Math.abs(this.crouchBlend - targetCrouch) < 0.004) {
+      this.crouchBlend = targetCrouch;
+    }
+    this.applyCrouchPose(this.crouchBlend);
+
+    // Hit flash reset
+    if (this.flashTimer > 0) {
+      this.flashTimer -= dt;
+      if (this.flashTimer <= 0) {
+        this.flashTimer = 0;
+        this.bodyMat.color.copy(this.baseBodyColor);
+        this.bodyMat.emissive.copy(this.baseBodyColor);
+        this.headMat.color.copy(this.baseHeadColor);
+        this.headMat.emissive.copy(this.baseHeadColor);
+        this.legsMat.color.copy(this.baseLegsColor);
+        this.legsMat.emissive.copy(this.baseLegsColor);
+      }
+    }
+
+    // World-space bar reflects shield color while armor holds, white/crimson on flesh
+    const fillMat = this.hpFillMesh.material as THREE.MeshBasicMaterial;
+    const desiredHex = shieldRatio > 0 ? shieldColorHex : hpRatio <= 0.35 ? '#ff3b5c' : '#f8fafc';
+    if (desiredHex !== this.lastDuelBarColorHex) {
+      this.lastDuelBarColorHex = desiredHex;
+      fillMat.color.set(desiredHex);
+    }
+    this.hpFillMesh.scale.x = clamp(shieldRatio > 0 ? shieldRatio : hpRatio, 0, 1);
+  }
+
+  public syncTransform(camX: number, camZ: number, skipHpScale = false): void {
     this.root.position.set(this.x, this.y, this.z);
     this.root.rotation.y = Math.atan2(camX - this.x, camZ - this.z);
 
@@ -688,7 +780,9 @@ export class TargetEntity {
     const heightFade = clamp(1 - this.y * 0.14, 0.35, 1.0);
     this.shadowDisc.scale.set(heightFade, heightFade, 1);
 
-    this.hpFillMesh.scale.x = clamp(this.hp / this.maxHp, 0, 1);
+    if (!skipHpScale) {
+      this.hpFillMesh.scale.x = clamp(this.hp / this.maxHp, 0, 1);
+    }
   }
 
   public dispose(): void {

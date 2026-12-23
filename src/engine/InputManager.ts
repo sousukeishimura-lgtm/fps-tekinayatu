@@ -5,6 +5,13 @@ import type {
   PadButtonLayout,
 } from '../types/settings';
 
+import type { HealType } from '../types/duel';
+import {
+  DEFAULT_BUILD_KEYBINDS,
+  type BuildKeybinds,
+  type BuildPieceType,
+} from '../types/build';
+
 export interface InputCallbacks {
   onPointerLockChange: (locked: boolean) => void;
   onRetryPressed: () => void;
@@ -13,6 +20,14 @@ export interface InputCallbacks {
   onActiveDeviceChange: (device: ActiveInputDevice) => void;
   onPadConnectionChange: (connected: boolean, id: string) => void;
   onFirstUserGesture: () => void;
+  onReloadPressed?: () => void;
+  onWeaponSwapPressed?: (slot?: 0 | 1) => void;
+  onHealPressed?: (type: HealType) => void;
+  onBuildPiecePressed?: (piece: BuildPieceType) => void;
+  onBuildEditPressed?: () => void;
+  onBuildCameraTogglePressed?: () => void;
+  onBuildWeaponPressed?: (slot: 0 | 1 | 2) => void;
+  onBuildClearPressed?: () => void;
 }
 
 export interface PadFrameSnapshot {
@@ -37,6 +52,7 @@ export interface MoveInputSnapshot {
   right: number; // -1..1 (analog preserved on PAD)
   jumpJustPressed: boolean;
   crouchHeld: boolean;
+  sprintHeld: boolean;
 }
 
 const ANALOG_TRIGGER_THRESHOLD = 0.1;
@@ -57,6 +73,8 @@ export class InputManager {
   private rightMouseDown = false;
   private adsToggleActive = false;
   private justFiredLeft = false;
+  private justReleasedLeft = false;
+  private justPressedRight = false;
 
   private spikeProtectionEnabled = true;
   private spikeThreshold = 400;
@@ -68,6 +86,11 @@ export class InputManager {
 
   private acceptGameInput = false;
   private allowQuickRetry = false;
+  private duelMode = false;
+  private buildMode = false;
+  private buildKeybinds: BuildKeybinds = { ...DEFAULT_BUILD_KEYBINDS };
+  private modalOpen = false;
+  private lastWheelSwapMs = -999;
 
   private discardedSpikes = 0;
 
@@ -83,6 +106,10 @@ export class InputManager {
   private prevPadRetry = false;
   private prevPadPause = false;
   private prevPadConfirm = false;
+  private prevPadReload = false;
+  private prevPadSwap = false;
+  private prevPadHealBat = false;
+  private prevPadHealSyr = false;
 
   // Keyboard & PAD player movement state
   private moveKeys = new Set<string>();
@@ -91,11 +118,13 @@ export class InputManager {
   private padLeftRawY = 0;
   private padJumpJustPressed = false;
   private padCrouchHeld = false;
+  private padSprintHeld = false;
   private prevPadJump = false;
 
   private readonly handleMouseMoveBound: (e: MouseEvent) => void;
   private readonly handleMouseDownBound: (e: MouseEvent) => void;
   private readonly handleMouseUpBound: (e: MouseEvent) => void;
+  private readonly handleWheelBound: (e: WheelEvent) => void;
   private readonly handleKeyDownBound: (e: KeyboardEvent) => void;
   private readonly handleKeyUpBound: (e: KeyboardEvent) => void;
   private readonly handleContextMenuBound: (e: MouseEvent) => void;
@@ -113,6 +142,7 @@ export class InputManager {
     this.handleMouseMoveBound = this.onMouseMove.bind(this);
     this.handleMouseDownBound = this.onMouseDown.bind(this);
     this.handleMouseUpBound = this.onMouseUp.bind(this);
+    this.handleWheelBound = this.onWheel.bind(this);
     this.handleKeyDownBound = this.onKeyDown.bind(this);
     this.handleKeyUpBound = this.onKeyUp.bind(this);
     this.handleContextMenuBound = this.onContextMenu.bind(this);
@@ -135,6 +165,7 @@ export class InputManager {
     window.addEventListener('mousemove', this.handleMouseMoveBound, { passive: true });
     window.addEventListener('mousedown', this.handleMouseDownBound);
     window.addEventListener('mouseup', this.handleMouseUpBound);
+    window.addEventListener('wheel', this.handleWheelBound, { passive: true });
     window.addEventListener('keydown', this.handleKeyDownBound);
     window.addEventListener('keyup', this.handleKeyUpBound);
     this.canvas.addEventListener('contextmenu', this.handleContextMenuBound);
@@ -199,10 +230,28 @@ export class InputManager {
     return { connected: this.padConnected, id: this.padId };
   }
 
-  public setModeFlags(acceptGameInput: boolean, allowQuickRetry: boolean): void {
+  public setBuildKeybinds(keybinds: BuildKeybinds): void {
+    this.buildKeybinds = { ...keybinds };
+  }
+
+  public setModeFlags(
+    acceptGameInput: boolean,
+    allowQuickRetry: boolean,
+    duelMode = this.duelMode,
+    buildMode = this.buildMode,
+  ): void {
     this.acceptGameInput = acceptGameInput;
     this.allowQuickRetry = allowQuickRetry;
+    this.duelMode = duelMode;
+    this.buildMode = buildMode;
     if (!acceptGameInput) {
+      this.clearHeldInputs();
+    }
+  }
+
+  public setModalOpen(open: boolean): void {
+    this.modalOpen = open;
+    if (open) {
       this.clearHeldInputs();
     }
   }
@@ -227,6 +276,8 @@ export class InputManager {
     this.rightMouseDown = false;
     this.adsToggleActive = false;
     this.justFiredLeft = false;
+    this.justReleasedLeft = false;
+    this.justPressedRight = false;
     this.padShootHeld = false;
     this.padShootJustPressed = false;
     this.padAdsHeld = false;
@@ -237,6 +288,7 @@ export class InputManager {
     this.padLeftRawY = 0;
     this.padJumpJustPressed = false;
     this.padCrouchHeld = false;
+    this.padSprintHeld = false;
   }
 
   private syncGamepadConnectionFlag(): void {
@@ -309,12 +361,17 @@ export class InputManager {
       this.padLeftRawY = 0;
       this.padJumpJustPressed = false;
       this.padCrouchHeld = false;
+      this.padSprintHeld = false;
       this.prevPadShoot = false;
       this.prevPadAds = false;
       this.prevPadRetry = false;
       this.prevPadPause = false;
       this.prevPadConfirm = false;
       this.prevPadJump = false;
+      this.prevPadReload = false;
+      this.prevPadSwap = false;
+      this.prevPadHealBat = false;
+      this.prevPadHealSyr = false;
       return out;
     }
 
@@ -350,9 +407,18 @@ export class InputManager {
       this.buttonLayout === 'button_puncher' && this.readButtonPressed(gp, 11, 0.5); // R3
     const crouchNow = crouchB || crouchR3;
 
-    // Instant retry: Triangle / Y (3) OR Create / View (8)
-    const retryNow =
-      this.readButtonPressed(gp, 3, 0.5) || this.readButtonPressed(gp, 8, 0.5);
+    // Duel-aware PAD buttons:
+    // Trainer mode: Triangle/Y (3) OR View (8) -> Instant Retry
+    // Duel mode: Square/X (2) -> Reload, Triangle/Y (3) -> Weapon Swap, D-Pad Up (12) -> Battery,
+    //            D-Pad Down (13) -> Syringe, L3 (10) -> Sprint, View/Share (8) -> Instant Retry
+    const btnSquareX = this.readButtonPressed(gp, 2, 0.5);
+    const btnTriangleY = this.readButtonPressed(gp, 3, 0.5);
+    const btnView = this.readButtonPressed(gp, 8, 0.5);
+    const btnL3 = this.readButtonPressed(gp, 10, 0.5);
+    const btnDpadUp = this.readButtonPressed(gp, 12, 0.5);
+    const btnDpadDown = this.readButtonPressed(gp, 13, 0.5);
+
+    const retryNow = this.duelMode ? btnView : btnTriangleY || btnView;
     const pauseNow = this.readButtonPressed(gp, 9, 0.5); // Options / Menu
     const confirmNow = jumpA || (shootNow && !this.prevPadShoot);
 
@@ -365,7 +431,9 @@ export class InputManager {
       retryNow ||
       pauseNow ||
       jumpNow ||
-      crouchNow;
+      crouchNow ||
+      btnSquareX ||
+      btnTriangleY;
 
     if (anyIntentionalPadInput) {
       this.callbacks.onFirstUserGesture();
@@ -376,16 +444,33 @@ export class InputManager {
 
     const usePad = this.activeDevice === 'pad' || this.inputDeviceMode === 'pad';
 
-    // Edge-triggered global PAD menu buttons
-    if (usePad && retryNow && !this.prevPadRetry && this.allowQuickRetry) {
+    // Edge-triggered global PAD menu buttons (suppressed while Settings/Playlist/History modal is open)
+    if (usePad && !this.modalOpen && retryNow && !this.prevPadRetry && this.allowQuickRetry) {
       this.callbacks.onRetryPressed();
     }
-    if (usePad && pauseNow && !this.prevPadPause && this.acceptGameInput) {
+    if (usePad && !this.modalOpen && pauseNow && !this.prevPadPause && this.acceptGameInput) {
       this.callbacks.onPausePressed();
     }
+    // Duel tactical PAD actions
+    if (usePad && !this.modalOpen && this.duelMode && this.acceptGameInput) {
+      if (btnSquareX && !this.prevPadReload) {
+        this.callbacks.onReloadPressed?.();
+      }
+      if (btnTriangleY && !this.prevPadSwap) {
+        this.callbacks.onWeaponSwapPressed?.();
+      }
+      if (btnDpadUp && !this.prevPadHealBat) {
+        this.callbacks.onHealPressed?.('battery');
+      }
+      if (btnDpadDown && !this.prevPadHealSyr) {
+        this.callbacks.onHealPressed?.('syringe');
+      }
+    }
+
     // Start/Confirm from title or result using Cross/A OR R2/RT without Pointer Lock
     if (
       usePad &&
+      !this.modalOpen &&
       !this.acceptGameInput &&
       ((jumpA && !this.prevPadConfirm) || (shootNow && !this.prevPadShoot))
     ) {
@@ -404,6 +489,7 @@ export class InputManager {
     this.padLeftRawY = leftY;
     this.padJumpJustPressed = usePad && this.acceptGameInput && jumpNow && !this.prevPadJump;
     this.padCrouchHeld = usePad && this.acceptGameInput && crouchNow;
+    this.padSprintHeld = usePad && this.acceptGameInput && btnL3;
 
     this.prevPadShoot = shootNow;
     this.prevPadAds = adsNow;
@@ -411,6 +497,10 @@ export class InputManager {
     this.prevPadPause = pauseNow;
     this.prevPadConfirm = jumpA;
     this.prevPadJump = jumpNow;
+    this.prevPadReload = btnSquareX;
+    this.prevPadSwap = btnTriangleY;
+    this.prevPadHealBat = btnDpadUp;
+    this.prevPadHealSyr = btnDpadDown;
 
     out.connected = true;
     out.id = gp.id;
@@ -442,6 +532,7 @@ export class InputManager {
       out.right = 0;
       out.jumpJustPressed = false;
       out.crouchHeld = false;
+      out.sprintHeld = false;
       this.jumpQueued = false;
       this.padJumpJustPressed = false;
       return out;
@@ -457,7 +548,9 @@ export class InputManager {
     const kbCrouch =
       this.moveKeys.has('ControlLeft') ||
       this.moveKeys.has('ControlRight') ||
-      this.moveKeys.has('KeyC');
+      (!this.buildMode && this.moveKeys.has('KeyC'));
+    const kbSprint =
+      this.moveKeys.has('ShiftLeft') || this.moveKeys.has('ShiftRight');
 
     if (this.activeDevice === 'pad' || this.inputDeviceMode === 'pad') {
       const f = -this.padLeftRawY;
@@ -466,11 +559,13 @@ export class InputManager {
       out.right = Math.abs(kbRight) > 0 ? kbRight : r;
       out.jumpJustPressed = this.padJumpJustPressed || this.jumpQueued;
       out.crouchHeld = this.padCrouchHeld || kbCrouch;
+      out.sprintHeld = this.padSprintHeld || kbSprint;
     } else {
       out.forward = kbForward;
       out.right = kbRight;
       out.jumpJustPressed = this.jumpQueued;
       out.crouchHeld = kbCrouch;
+      out.sprintHeld = kbSprint;
     }
 
     this.jumpQueued = false;
@@ -571,6 +666,26 @@ export class InputManager {
     return fired;
   }
 
+  public consumeLeftJustReleased(): boolean {
+    if (!this.acceptGameInput || this.inputDeviceMode === 'pad') {
+      this.justReleasedLeft = false;
+      return false;
+    }
+    const rel = this.justReleasedLeft;
+    this.justReleasedLeft = false;
+    return rel;
+  }
+
+  public consumeRightJustPressed(): boolean {
+    if (!this.acceptGameInput || this.inputDeviceMode === 'pad') {
+      this.justPressedRight = false;
+      return false;
+    }
+    const pressed = this.justPressedRight;
+    this.justPressedRight = false;
+    return pressed;
+  }
+
   public isAdsActive(): boolean {
     if (!this.acceptGameInput || this.inputDeviceMode === 'pad') return false;
     if (this.adsBehavior === 'toggle') {
@@ -633,6 +748,7 @@ export class InputManager {
       this.justFiredLeft = true;
     } else if (e.button === 2) {
       this.rightMouseDown = true;
+      this.justPressedRight = true;
       if (this.adsBehavior === 'toggle') {
         this.adsToggleActive = !this.adsToggleActive;
       }
@@ -641,22 +757,136 @@ export class InputManager {
 
   private onMouseUp(e: MouseEvent): void {
     if (e.button === 0) {
+      if (this.leftMouseDown) {
+        this.justReleasedLeft = true;
+      }
       this.leftMouseDown = false;
     } else if (e.button === 2) {
       this.rightMouseDown = false;
     }
   }
 
+  private onWheel(e: WheelEvent): void {
+    if (!this.acceptGameInput || (!this.duelMode && !this.buildMode) || this.modalOpen) return;
+    if (!this.isLocked && this.activeDevice === 'mouse') return;
+    if (Math.abs(e.deltaY) >= 4) {
+      const now = performance.now();
+      if (now - this.lastWheelSwapMs < 160) return;
+      this.lastWheelSwapMs = now;
+      this.callbacks.onWeaponSwapPressed?.();
+    }
+  }
+
   private onKeyDown(e: KeyboardEvent): void {
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (this.modalOpen) return;
 
     this.callbacks.onFirstUserGesture();
 
-    if (e.code === 'KeyR' && this.allowQuickRetry && !e.repeat) {
-      e.preventDefault();
-      this.callbacks.onRetryPressed();
-      return;
+    if (this.buildMode) {
+      const kb = this.buildKeybinds;
+      if (this.acceptGameInput && !e.repeat) {
+        if (e.code === kb.wall) {
+          e.preventDefault();
+          this.callbacks.onBuildPiecePressed?.('wall');
+          return;
+        }
+        if (e.code === kb.floor) {
+          e.preventDefault();
+          this.callbacks.onBuildPiecePressed?.('floor');
+          return;
+        }
+        if (e.code === kb.ramp) {
+          e.preventDefault();
+          this.callbacks.onBuildPiecePressed?.('ramp');
+          return;
+        }
+        if (e.code === kb.cone) {
+          e.preventDefault();
+          this.callbacks.onBuildPiecePressed?.('cone');
+          return;
+        }
+        if (e.code === kb.edit) {
+          e.preventDefault();
+          this.callbacks.onBuildEditPressed?.();
+          return;
+        }
+        if (e.code === kb.toggleCamera) {
+          e.preventDefault();
+          this.callbacks.onBuildCameraTogglePressed?.();
+          return;
+        }
+        if (e.code === kb.weapon1) {
+          e.preventDefault();
+          this.callbacks.onBuildWeaponPressed?.(0);
+          return;
+        }
+        if (e.code === kb.weapon2) {
+          e.preventDefault();
+          this.callbacks.onBuildWeaponPressed?.(1);
+          return;
+        }
+        if (e.code === kb.weapon3) {
+          e.preventDefault();
+          this.callbacks.onBuildWeaponPressed?.(2);
+          return;
+        }
+        if (e.code === kb.clearBuilds) {
+          e.preventDefault();
+          this.callbacks.onBuildClearPressed?.();
+          return;
+        }
+        if (e.code === 'KeyR') {
+          e.preventDefault();
+          this.callbacks.onReloadPressed?.();
+          return;
+        }
+      }
+    } else if (this.duelMode) {
+      if (e.code === 'Backspace' && this.allowQuickRetry && !e.repeat) {
+        e.preventDefault();
+        this.callbacks.onRetryPressed();
+        return;
+      }
+      if (e.code === 'KeyR' && this.acceptGameInput && !e.repeat) {
+        e.preventDefault();
+        this.callbacks.onReloadPressed?.();
+        return;
+      }
+      if (this.acceptGameInput && !e.repeat) {
+        if (e.code === 'Digit1') {
+          e.preventDefault();
+          this.callbacks.onWeaponSwapPressed?.(0);
+          return;
+        }
+        if (e.code === 'Digit2') {
+          e.preventDefault();
+          this.callbacks.onWeaponSwapPressed?.(1);
+          return;
+        }
+        if (e.code === 'KeyQ') {
+          e.preventDefault();
+          this.callbacks.onWeaponSwapPressed?.();
+          return;
+        }
+        if (e.code === 'Digit4' || e.code === 'KeyG') {
+          e.preventDefault();
+          this.callbacks.onHealPressed?.('battery');
+          return;
+        }
+        if (e.code === 'Digit5') {
+          e.preventDefault();
+          this.callbacks.onHealPressed?.('syringe');
+          return;
+        }
+      }
+    } else {
+      if (e.code === 'KeyR' && this.allowQuickRetry && !e.repeat) {
+        e.preventDefault();
+        this.callbacks.onRetryPressed();
+        return;
+      }
     }
 
     if ((e.code === 'KeyP' || e.code === 'Escape') && this.acceptGameInput && !e.repeat) {
@@ -673,7 +903,9 @@ export class InputManager {
         e.code === 'KeyD' ||
         e.code === 'ControlLeft' ||
         e.code === 'ControlRight' ||
-        e.code === 'KeyC'
+        e.code === 'ShiftLeft' ||
+        e.code === 'ShiftRight' ||
+        (!this.buildMode && e.code === 'KeyC')
       ) {
         // Movement keys intentionally do NOT override active PAD mode (hybrid support)
         this.moveKeys.add(e.code);
@@ -715,6 +947,7 @@ export class InputManager {
     window.removeEventListener('mousemove', this.handleMouseMoveBound);
     window.removeEventListener('mousedown', this.handleMouseDownBound);
     window.removeEventListener('mouseup', this.handleMouseUpBound);
+    window.removeEventListener('wheel', this.handleWheelBound);
     window.removeEventListener('keydown', this.handleKeyDownBound);
     window.removeEventListener('keyup', this.handleKeyUpBound);
     this.canvas.removeEventListener('contextmenu', this.handleContextMenuBound);

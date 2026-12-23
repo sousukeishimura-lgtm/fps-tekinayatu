@@ -47,6 +47,7 @@ interface SettingsModalProps {
     item: StoredAssetItem | null,
   ) => Promise<{ ok: boolean; durationSec?: number; error?: string }>;
   onTestSound: (kind: CustomSoundKind) => void;
+  onTestBeep?: () => void;
   onClose: () => void;
 }
 
@@ -72,6 +73,7 @@ export function SettingsModal({
   onSaveCrosshairImage,
   onSaveCustomSound,
   onTestSound,
+  onTestBeep,
   onClose,
 }: SettingsModalProps) {
   const [tab, setTab] = useState<SettingsTab>('sens');
@@ -86,6 +88,11 @@ export function SettingsModal({
   const [isFullscreen, setIsFullscreen] = useState<boolean>(() =>
     typeof document !== 'undefined' ? Boolean(document.fullscreenElement) : false,
   );
+
+  useEffect(() => {
+    setValInput(apexToValorantSens(settings.hipSens).toFixed(3));
+    setOw2Input(apexToOw2Sens(settings.hipSens).toFixed(2));
+  }, [settings.hipSens]);
 
   useEffect(() => {
     const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
@@ -152,9 +159,9 @@ export function SettingsModal({
       aria-modal="true"
       aria-label="設定"
     >
-      <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-lg border border-white/12 bg-[#12161d] text-slate-100 shadow-2xl">
+      <div className="surface-luxe flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-lg text-slate-100">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-white/10 px-5 py-3.5">
+        <div className="flex items-center justify-between border-b border-[#e2d5be]/12 px-5 py-3.5">
           <div>
             <h2 className="font-display text-2xl font-bold tracking-wide text-white">
               設定
@@ -1219,11 +1226,26 @@ export function SettingsModal({
 
               {/* Audio Engine Controls */}
               <div className="space-y-3 border-t border-white/10 pt-4">
-                <div className="flex justify-between text-xs">
+                <div className="flex items-center justify-between text-xs">
                   <span className="font-semibold text-white">マスター音量</span>
-                  <span className="font-mono tabular text-slate-300">
-                    {Math.round(settings.audio.masterVolume * 100)}%
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (onTestBeep) {
+                          onTestBeep();
+                        } else {
+                          onTestSound('hit');
+                        }
+                      }}
+                      className="rounded border border-white/15 bg-white/5 px-2 py-0.5 text-[11px] font-semibold text-slate-200 transition-colors hover:bg-white/10 hover:text-white"
+                    >
+                      テスト音
+                    </button>
+                    <span className="font-mono tabular text-slate-300">
+                      {Math.round(settings.audio.masterVolume * 100)}%
+                    </span>
+                  </div>
                 </div>
                 <input
                   type="range"
@@ -1290,7 +1312,7 @@ export function SettingsModal({
                       }
                       className="h-4 w-4 accent-[#ff3b5c]"
                     />
-                    発砲音（デフォルト OFF）
+                    発砲音・敵銃声（武器別サウンド）
                   </label>
                 </div>
               </div>
